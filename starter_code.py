@@ -3,6 +3,7 @@ Dynamic Programming Assignment - Longest Common Subsequence
 Implement three versions: naive recursive, memoization, and tabulation.
 """
 
+import multiprocessing as mp
 import json
 import time
 
@@ -30,12 +31,14 @@ def lcs_recursive(seq1, seq2):
     
     WARNING: This will be exponentially slow on large inputs!
     """
-    # TODO: Implement naive recursive solution
-    # Hint: Base case - if either sequence is empty, LCS length is 0
-    # Hint: If last characters match, LCS length = 1 + LCS of remaining sequences
-    # Hint: If last characters don't match, try removing last char from each sequence, take max
-    
-    pass  # Delete this and write your code
+    def solve(i, j):
+        if not i or not j:
+            return 0
+        if seq1[i - 1] == seq2[j - 1]:
+            return 1 + solve(i - 1, j - 1)
+        return max(solve(i - 1, j), solve(i, j - 1))
+
+    return solve(len(seq1), len(seq2))
 
 
 # ============================================================================
@@ -59,13 +62,19 @@ def lcs_memoization(seq1, seq2):
     Example:
         lcs_memoization("AGGTAB", "GXTXAYB") returns 4 (LCS is "GTAB")
     """
-    # TODO: Implement memoization solution
-    # Hint: Create a cache dictionary to store results
-    # Hint: Use tuple of (i, j) as key where i, j are positions in sequences
-    # Hint: Check cache before computing, store result before returning
-    # Hint: You may want to create a helper function that takes indices
-    
-    pass  # Delete this and write your code
+    memo = {}
+
+    def solve(i, j):
+        if not i or not j:
+            return 0
+        if (i, j) not in memo:
+            if seq1[i - 1] == seq2[j - 1]:
+                memo[i, j] = 1 + solve(i - 1, j - 1)
+            else:
+                memo[i, j] = max(solve(i - 1, j), solve(i, j - 1))
+        return memo[i, j]
+
+    return solve(len(seq1), len(seq2))
 
 
 # ============================================================================
@@ -89,14 +98,14 @@ def lcs_tabulation(seq1, seq2):
     Example:
         lcs_tabulation("AGGTAB", "GXTXAYB") returns 4 (LCS is "GTAB")
     """
-    # TODO: Implement tabulation solution
-    # Hint: Create a 2D table where dp[i][j] = LCS length of seq1[0..i] and seq2[0..j]
-    # Hint: Initialize first row and column to 0 (empty sequence cases)
-    # Hint: Fill table row by row
-    # Hint: If characters match: dp[i][j] = dp[i-1][j-1] + 1
-    # Hint: If characters don't match: dp[i][j] = max(dp[i-1][j], dp[i][j-1])
-    
-    pass  # Delete this and write your code
+    table = [[0] * (len(seq2) + 1) for _ in range(len(seq1) + 1)]
+    for i, first in enumerate(seq1, 1):
+        for j, second in enumerate(seq2, 1):
+            if first == second:
+                table[i][j] = table[i - 1][j - 1] + 1
+            else:
+                table[i][j] = max(table[i - 1][j], table[i][j - 1])
+    return table[-1][-1]
 
 
 # ============================================================================
@@ -153,95 +162,64 @@ def test_small_cases():
         print()
 
 
+def measure(function, a, b):
+    start = time.perf_counter()
+    length = function(a, b)
+    return length, (time.perf_counter() - start) * 1000
+
+
+def recursive_worker(a, b, output):
+    output.put(measure(lcs_recursive, a, b))
+
+
 def time_recursive():
-    """Time the recursive solution on progressively larger inputs."""
-    print("\n" + "="*70)
-    print("TIMING RECURSIVE SOLUTION")
-    print("="*70 + "\n")
-    print("WARNING: Recursive solution will become very slow!\n")
-    
-    sizes = [10, 20, 50]  # Keep small to avoid infinite wait
-    
-    for size in sizes:
-        data = load_sequence(f"dna_{size}.json")
-        seq1 = data["sequence1"]
-        seq2 = data["sequence2"]
-        
-        print(f"Sequence length: {size}")
-        
-        start = time.perf_counter()
-        result = lcs_recursive(seq1, seq2)
-        elapsed = time.perf_counter() - start
-        
-        print(f"  LCS length: {result}")
-        print(f"  Time: {elapsed:.4f} seconds\n")
-        
-        if elapsed > 5.0:
-            print("  Stopping - recursive is too slow for larger inputs!\n")
-            break
-
-
-def compare_all_approaches():
-    """Compare all three approaches on sequences of increasing size."""
-    print("\n" + "="*70)
-    print("COMPARING ALL APPROACHES")
-    print("="*70 + "\n")
-    
-    sizes = [10, 20, 50, 100, 200, 500, 1000]
-    
-    print(f"{'Size':<10} {'Recursive':<15} {'Memoization':<15} {'Tabulation':<15}")
-    print("-" * 70)
-    
-    for size in sizes:
-        data = load_sequence(f"dna_{size}.json")
-        seq1 = data["sequence1"]
-        seq2 = data["sequence2"]
-        
-        times = {"size": size}
-        
-        # Recursive (skip if too large)
-        if size <= 20:
-            try:
-                start = time.perf_counter()
-                lcs_recursive(seq1, seq2)
-                times["recursive"] = time.perf_counter() - start
-            except:
-                times["recursive"] = None
+    # Limit each naive run without counting process startup in the timing.
+    results = {}
+    for size in (10, 20, 50):
+        pair = load_sequence(f"dna_{size}.json")
+        output = mp.Queue()
+        worker = mp.Process(target=recursive_worker,
+                            args=(pair["sequence1"], pair["sequence2"], output))
+        worker.start()
+        worker.join(5)
+        if worker.is_alive():
+            worker.terminate()
+            worker.join()
+            results[size] = "timeout"
+            print(size, "recursive timeout after 5 seconds")
+        elif worker.exitcode:
+            raise RuntimeError("Recursive benchmark failed")
         else:
-            times["recursive"] = None
-        
-        # Memoization
+            results[size] = output.get(timeout=1)
+            print(size, "recursive (length, ms)", results[size])
+        output.close()
+    return results
+
+
+def compare_all_approaches(recursive=None):
+    if recursive is None:
+        recursive = time_recursive()
+    print("Size | Recursive | Memoization | Tabulation (ms) | LCS")
+    for size in (10, 20, 50, 100, 200, 500, 1000):
+        pair = load_sequence(f"dna_{size}.json")
+        a, b = pair["sequence1"], pair["sequence2"]
+        rec = recursive.get(size, "skipped")
         try:
-            start = time.perf_counter()
-            lcs_memoization(seq1, seq2)
-            times["memoization"] = time.perf_counter() - start
-        except:
-            times["memoization"] = None
-        
-        # Tabulation
-        try:
-            start = time.perf_counter()
-            lcs_tabulation(seq1, seq2)
-            times["tabulation"] = time.perf_counter() - start
-        except:
-            times["tabulation"] = None
-        
-        # Print results
-        rec_str = f"{times['recursive']:.4f}s" if times['recursive'] else "Too slow"
-        mem_str = f"{times['memoization']:.4f}s" if times['memoization'] else "ERROR"
-        tab_str = f"{times['tabulation']:.4f}s" if times['tabulation'] else "ERROR"
-        
-        print(f"{size:<10} {rec_str:<15} {mem_str:<15} {tab_str:<15}")
+            memo = measure(lcs_memoization, a, b)
+        except RecursionError:
+            memo = "depth limit"
+        tab = measure(lcs_tabulation, a, b)
+        row = []
+        for result in (rec, memo, tab):
+            if isinstance(result, tuple):
+                assert result[0] == tab[0], f"Different LCS lengths at {size}"
+                row.append(f"{result[1]:.4f}")
+            else:
+                row.append(result)
+        print(size, *row, tab[0], sep=" | ")
 
 
 if __name__ == "__main__":
-    print("DYNAMIC PROGRAMMING ASSIGNMENT - STARTER CODE")
-    print("Implement the LCS functions above, then run tests.\n")
-    
-    # Uncomment these as you complete each part:
-    
-    # test_small_cases()
-    # time_recursive()
-    # compare_all_approaches()
-    
-    print("\n⚠ Uncomment the test functions in the main block to run tests!")
+    test_small_cases()
+    timings = time_recursive()
+    compare_all_approaches(timings)
